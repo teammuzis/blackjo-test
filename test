@@ -1,0 +1,70 @@
+import requests
+from datetime import datetime, timezone
+try:
+    from zoneinfo import ZoneInfo  # Python 3.9+
+except ImportError:
+    ZoneInfo = None  # fallback 없이 UTC만 사용
+
+API_URL = "https://api.alternative.me/fng/"
+
+def fetch_fng(limit: int = 1, date_format: str = "") -> list[dict]:
+    """
+    Fear & Greed Index 최신값을 가져옵니다.
+    - limit: 1 이면 최신 1개, 0 이면 전체, 그 외 N개
+    - date_format: '', 'us', 'cn', 'kr', 'world' 중 선택 (''이면 unixtime 반환)
+    반환: 표준화된 dict 리스트
+    """
+    params = {"limit": limit}
+    if date_format:
+        params["date_format"] = date_format  # 'kr' 추천
+
+    resp = requests.get(API_URL, params=params, timeout=10)
+    resp.raise_for_status()
+    payload = resp.json()
+
+    if payload.get("metadata", {}).get("error"):
+        raise RuntimeError(f"API error: {payload['metadata']['error']}")
+
+    out = []
+    for item in payload.get("data", []):
+        value_str = item.get("value")
+        cls = item.get("value_classification")
+        ts_str = item.get("timestamp")
+        ttu_str = item.get("time_until_update")
+
+        # timestamp 처리 (API 기본: unixtime)
+        dt_utc_iso = None
+        dt_kst_iso = None
+        if ts_str and ts_str.isdigit():
+            ts = int(ts_str)
+            dt_utc = datetime.fromtimestamp(ts, tz=timezone.utc)
+            dt_utc_iso = dt_utc.isoformat()
+            if ZoneInfo:
+                dt_kst_iso = dt_utc.astimezone(ZoneInfo("Asia/Seoul")).isoformat()
+
+        out.append({
+            "value": int(value_str) if value_str and value_str.isdigit() else None,
+            "classification": cls,
+            "timestamp_utc": dt_utc_iso,
+            "timestamp_kst": dt_kst_iso,  # Python 3.9 미만이면 None
+            "time_until_update_sec": int(ttu_str) if ttu_str and ttu_str.isdigit() else None,
+        })
+    return out
+
+def print_fng(records: list[dict]) -> None:
+    for r in records:
+        print(
+            f"[Fear & Greed] {r['value']} ({r['classification']}) | "
+            f"UTC: {r['timestamp_utc']} | KST: {r['timestamp_kst']}"
+        )
+    # 의무 출처 표기 (데이터 바로 옆에)
+    print("Source: Alternative.me – Fear & Greed Index (api.alternative.me)")
+
+if __name__ == "__main__":
+    # 최신 1개
+    latest = fetch_fng(limit=1, date_format="")  # 또는 date_format="kr"
+    print_fng(latest)
+
+    # 최근 7개 예시
+    recent = fetch_fng(limit=7)
+    # print_fng(recent)
